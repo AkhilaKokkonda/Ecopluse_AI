@@ -70,12 +70,20 @@ Keep the explanation concise and identify uncertainty.
             contents=prompt,
             config={"response_mime_type": "application/json"},
         )
+    # except Exception as exc:
+    #     raise RuntimeError(
+    #         "Gemini analysis failed. Check the model name, API key, "
+    #         "network connection, and API quota."
+    #     ) from exc
     except Exception as exc:
-        raise RuntimeError(
-            "Gemini analysis failed. Check the model name, API key, "
-            "network connection, and API quota."
-        ) from exc
-
+    print(
+        f"[GEMINI ACTUAL ERROR] {type(exc).__name__}: {exc}",
+        flush=True
+    )
+    raise RuntimeError(
+        f"Gemini API failed: {type(exc).__name__}: {exc}"
+    ) from exc
+    
     if not response.text:
         raise RuntimeError("Gemini returned an empty response.")
 
