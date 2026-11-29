@@ -953,6 +953,8 @@ $("#waterForm")?.addEventListener("submit", async (event) => {
       "#waterExtra",
       `Potential leakage prevented: ${number(saved)} litres. Actual savings depend on the leak and repair.`
     );
+     // Refresh environmental performance after saving
+    await loadEnvironmentalImpact();
   } catch (error) {
     showNotice(
       `Water estimate calculated locally. Server error: ${error.message}`,
@@ -1073,6 +1075,7 @@ $("#electricityForm")?.addEventListener("submit", async (event) => {
     setHTML("#energyResult", `${number(finalEnergy)} <small>kWh</small>`);
     setHTML("#costResult", `₹${number(finalCost)}`);
     setText("#emissionsResult", `${number(finalEmissions)} kg`);
+    await loadEnvironmentalImpact();
   } catch (error) {
     showNotice(
       `Electricity estimate calculated locally. Server error: ${error.message}`,
@@ -1214,6 +1217,7 @@ $("#plasticForm")?.addEventListener("submit", async (event) => {
     if (Number.isFinite(serverCount) && serverCount >= 0) {
       setText("#plasticResult", number(serverCount, 0));
     }
+    await loadEnvironmentalImpact();
   } catch (error) {
     showNotice(
       `Plastic estimate calculated locally. Server error: ${error.message}`,
