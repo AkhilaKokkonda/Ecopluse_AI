@@ -525,10 +525,10 @@ async def create_issue(
             if issue.category is None:
                 category = candidate["category"]
 
-            severity = candidate["severity"]
-            safety_risk = candidate["safety_risk"]
-            near_electrical = candidate["near_electrical"]
-            resource_loss = float(candidate_loss)
+            # severity = candidate["severity"]
+            # safety_risk = candidate["safety_risk"]
+            # near_electrical = candidate["near_electrical"]
+            # resource_loss = float(candidate_loss)
 
             ai_result = candidate
             ai_analyzed = True
