@@ -1391,12 +1391,25 @@ def electricity_impact_simulation(inputs: ElectricitySimulation):
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
+
 @app.post("/api/simulate/plastic")
 def plastic_impact_simulation(inputs: PlasticSimulation):
     try:
-        return simulate_plastic(inputs.items_avoided)
+        result = simulate_plastic(inputs.items_avoided)
+
+        save_simulation_record(
+            "plastic",
+            {
+                "items_avoided": inputs.items_avoided,
+            },
+            result,
+        )
+
+        return result
+
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
 
 
 # ---------------------------------------------------------
