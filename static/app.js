@@ -260,6 +260,7 @@ async function loadOverview() {
       "#metricResolved",
       number(summary.resolved_issues, 0)
     );
+    loadEnvironmentalImpact();
 
     if (!recent.issues.length) {
       setHTML(
@@ -1499,6 +1500,35 @@ async function loadAnalytics() {
 
 $("#refreshAnalytics")?.addEventListener("click", loadAnalytics);
 
+// ENVIRONMENTAL IMPACT DASHBOARD
+
+async function loadEnvironmentalImpact() {
+  try {
+    const report = await api("/reports/environmental-impact");
+
+    const impact = report.estimated_environmental_impact || {};
+
+    setText("#impactWater", `${number(impact.water_litres_saved)} L`);
+
+    setText("#impactEnergy", `${number(impact.electricity_kwh_saved)} kWh`);
+
+    setText("#impactCost", `₹${number(impact.electricity_cost_saved)}`);
+
+    setText("#impactCO2", `${number(impact.co2_avoided_kg)} kg`);
+
+    setText("#impactPlastic", number(impact.plastic_items_avoided, 0));
+
+  } catch (error) {
+    console.error("Environmental impact loading failed:", error);
+
+    setText("#impactWater", "—");
+    setText("#impactEnergy", "—");
+    setText("#impactCost", "—");
+    setText("#impactCO2", "—");
+    setText("#impactPlastic", "—");
+  }
+}
+
 // STARTUP
 
 async function initializeApp() {
@@ -1507,5 +1537,4 @@ async function initializeApp() {
   await loadOverview();
   applyLocationPrefill();
 }
-
 initializeApp();
