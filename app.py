@@ -1441,6 +1441,123 @@ def get_simulation_history():
         for row in rows
     ]
 
+@app.get("/api/reports/environmental-impact")
+def environmental_impact_report():
+
+    with get_connection() as connection:
+
+        # Get issue statistics
+        issue_rows = connection.execute(
+            """
+            SELECT status, ai_analyzed
+            FROM issues
+            """
+        ).fetchall()
+
+        # Get confirmed repairs
+        repair_row = connection.execute(
+            """
+            SELECT COUNT(*) AS total
+            FROM repair_verifications
+            WHERE confirmed = 1
+            """
+        ).fetchone()
+
+        # Get all simulator records
+        simulation_rows = connection.execute(
+            """
+            SELECT simulation_type, result_data
+            FROM simulation_records
+            ORDER BY id
+            """
+        ).fetchall()
+
+    # Calculate issue statistics
+    total_issues = len(issue_rows)
+    resolved_issues = 0
+    ai_analyzed_issues = 0
+
+    for row in issue_rows:
+        status = (row["status"] or "").lower()
+
+        if status in ("resolved", "closed"):
+            resolved_issues += 1
+
+        if row["ai_analyzed"]:
+            ai_analyzed_issues += 1
+
+    open_issues = total_issues - resolved_issues
+    confirmed_repairs = repair_row["total"] if repair_row else 0
+
+    # Environmental impact totals
+    impact = {
+        "water_litres_saved": 0,
+        "electricity_kwh_saved": 0,
+        "electricity_cost_saved": 0,
+        "co2_avoided_kg": 0,
+        "plastic_items_avoided": 0,
+    }
+
+    simulation_counts = {
+        "water": 0,
+        "electricity": 0,
+        "plastic": 0,
+    }
+
+    for row in simulation_rows:
+
+        simulation_type = row["simulation_type"]
+        result = json.loads(row["result_data"] or "{}")
+
+        if simulation_type == "water":
+            impact["water_litres_saved"] += float(
+                result.get("litres_saved", 0)
+            )
+            simulation_counts["water"] += 1
+
+        elif simulation_type == "electricity":
+            impact["electricity_kwh_saved"] += float(
+                result.get("energy_saved_kwh", 0)
+            )
+            impact["electricity_cost_saved"] += float(
+                result.get("cost_saved", 0)
+            )
+            impact["co2_avoided_kg"] += float(
+                result.get("emissions_avoided_kg_co2e", 0)
+            )
+            simulation_counts["electricity"] += 1
+
+        elif simulation_type == "plastic":
+            impact["plastic_items_avoided"] += int(
+                result.get("single_use_items_avoided", 0)
+            )
+            simulation_counts["plastic"] += 1
+
+    # Round calculated totals
+    for key in impact:
+        impact[key] = round(impact[key], 2)
+
+    return {
+        "report_name": "EcoPulse AI Environmental Impact Report",
+        "report_scope": "All stored records",
+        "issue_summary": {
+            "total_issues": total_issues,
+            "open_issues": open_issues,
+            "resolved_issues": resolved_issues,
+            "confirmed_repairs": confirmed_repairs,
+            "ai_analyzed_issues": ai_analyzed_issues,
+        },
+        "estimated_environmental_impact": impact,
+        "simulation_records": simulation_counts,
+        "is_estimate": True,
+        "note": (
+            "Environmental savings are simulator estimates. "
+            "Confirmed repairs are counted separately and "
+            "are not automatically treated as verified savings."
+        ),
+    }
+
+
 
 # ---------------------------------------------------------
 # MODULE 4: SUSTAINABILITY IMPACT DASHBOARD
