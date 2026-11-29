@@ -424,7 +424,7 @@ async def create_issue(
                     building=issue.building,
                     location=issue.location_details,
                 ),
-                timeout=12.0,
+                timeout=30.0,
             )
 
             if not isinstance(candidate, dict):
