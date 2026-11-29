@@ -1411,6 +1411,36 @@ def plastic_impact_simulation(inputs: PlasticSimulation):
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
+@app.get("/api/simulations/history")
+def get_simulation_history():
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT
+                id,
+                simulation_type,
+                input_data,
+                result_data,
+                is_estimate,
+                created_at
+            FROM simulation_records
+            ORDER BY created_at DESC, id DESC
+            LIMIT 100
+            """
+        ).fetchall()
+
+    return [
+        {
+            "id": row["id"],
+            "simulation_type": row["simulation_type"],
+            "input_data": json.loads(row["input_data"]),
+            "result_data": json.loads(row["result_data"]),
+            "is_estimate": bool(row["is_estimate"]),
+            "created_at": row["created_at"],
+        }
+        for row in rows
+    ]
+
 
 # ---------------------------------------------------------
 # MODULE 4: SUSTAINABILITY IMPACT DASHBOARD
