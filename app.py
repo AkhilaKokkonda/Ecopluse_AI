@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 from PIL import Image, UnidentifiedImageError
 from fastapi import BackgroundTasks
+from datetime import datetime, timezone
 
 import qrcode
 from dotenv import load_dotenv
@@ -237,6 +238,154 @@ def get_issue_or_404(connection, issue_id):
 
     return row
 
+# def calculate_current_issue_priority(issue):
+#     """Calculate current unresolved time and refresh issue priority."""
+
+#     issue = dict(issue)
+
+#     status = issue["status"]
+
+#     # Resolved issues stop accumulating unresolved time.
+#     end_time = (
+#         issue["resolved_at"]
+#         if status == "Resolved" and issue["resolved_at"]
+#         else None
+#     )
+
+#     if not end_time:
+#         end_time = datetime.now(timezone.utc).strftime(
+#             "%Y-%m-%d %H:%M:%S"
+#         )
+
+#     try:
+#         start = datetime.fromisoformat(
+#             issue["created_at"].replace("Z", "+00:00")
+#         )
+
+#         end = datetime.fromisoformat(
+#             end_time.replace("Z", "+00:00")
+#         )
+
+#         # Handle database timestamps without timezone information.
+#         if start.tzinfo is None:
+#             start = start.replace(tzinfo=timezone.utc)
+
+#         if end.tzinfo is None:
+#             end = end.replace(tzinfo=timezone.utc)
+
+#         unresolved_hours = max(
+#             0,
+#             (end - start).total_seconds() / 3600
+#         )
+
+#     except (ValueError, TypeError, AttributeError):
+#         unresolved_hours = float(
+#             issue.get("unresolved_hours") or 0
+#         )
+
+#     assessment = prioritize_issue(
+#         category=issue["category"],
+#         severity=issue["severity"],
+#         safety_risk=issue["safety_risk"],
+#         resource_loss=issue["estimated_resource_loss"],
+#         unresolved_hours=unresolved_hours,
+#         near_electrical=bool(issue["near_electrical"]),
+#     )
+
+#     issue["unresolved_hours"] = round(unresolved_hours, 2)
+#     issue["priority_score"] = assessment["priority_score"]
+#     issue["priority_level"] = assessment["priority_level"]
+#     issue["priority_reasons"] = assessment["priority_reasons"]
+#     issue["recommended_action"] = assessment["recommended_action"]
+
+#     return issue
+
+def calculate_current_issue_priority(issue):
+    """Calculate actual unresolved time and refresh issue priority."""
+
+    issue = dict(issue)
+
+    with get_connection() as connection:
+        history = connection.execute(
+            """
+            SELECT previous_status, new_status, changed_at
+            FROM issue_history
+            WHERE issue_id = ?
+            ORDER BY changed_at ASC, id ASC
+            """,
+            (issue["id"],),
+        ).fetchall()
+
+    def parse_time(value):
+        parsed = datetime.fromisoformat(
+            str(value).replace("Z", "+00:00")
+        )
+
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+
+        return parsed
+
+    try:
+        created_at = parse_time(issue["created_at"])
+        now = datetime.now(timezone.utc)
+
+        unresolved_seconds = 0
+        unresolved_start = created_at
+
+        for entry in history:
+            new_status = entry["new_status"]
+            changed_at = parse_time(entry["changed_at"])
+
+            if new_status == "Resolved":
+                if unresolved_start is not None:
+                    unresolved_seconds += max(
+                        0,
+                        (changed_at - unresolved_start).total_seconds()
+                    )
+                    unresolved_start = None
+
+            elif new_status == "Reopened":
+                if unresolved_start is None:
+                    unresolved_start = changed_at
+
+        # Continue counting if the issue is currently unresolved.
+        if unresolved_start is not None:
+            end_time = (
+                parse_time(issue["resolved_at"])
+                if issue["status"] == "Resolved"
+                and issue.get("resolved_at")
+                else now
+            )
+
+            unresolved_seconds += max(
+                0,
+                (end_time - unresolved_start).total_seconds()
+            )
+
+        unresolved_hours = unresolved_seconds / 3600
+
+    except (ValueError, TypeError, AttributeError):
+        unresolved_hours = float(
+            issue.get("unresolved_hours") or 0
+        )
+
+    assessment = prioritize_issue(
+        category=issue["category"],
+        severity=issue["severity"],
+        safety_risk=issue["safety_risk"],
+        resource_loss=issue["estimated_resource_loss"],
+        unresolved_hours=unresolved_hours,
+        near_electrical=bool(issue["near_electrical"]),
+    )
+
+    issue["unresolved_hours"] = round(unresolved_hours, 2)
+    issue["priority_score"] = assessment["priority_score"]
+    issue["priority_level"] = assessment["priority_level"]
+    issue["priority_reasons"] = assessment["priority_reasons"]
+    issue["recommended_action"] = assessment["recommended_action"]
+
+    return issue
 
 # def record_status_change(
 #     connection,
@@ -693,6 +842,83 @@ async def create_issue(
         },
     }
 
+# @app.get("/api/issues")
+# def list_issues(
+#     status: str | None = None,
+#     priority: str | None = None,
+#     category: str | None = None,
+#     building: str | None = None,
+#     q: str | None = Query(default=None, max_length=200),
+#     limit: int = Query(default=100, ge=1, le=500),
+#     offset: int = Query(default=0, ge=0),
+# ):
+#     conditions = []
+#     parameters = []
+
+#     if status:
+#         conditions.append("status = ?")
+#         parameters.append(status)
+
+#     if priority:
+#         conditions.append("priority_level = ?")
+#         parameters.append(priority)
+
+#     if category:
+#         conditions.append("category = ?")
+#         parameters.append(category)
+
+#     if building:
+#         conditions.append("building LIKE ?")
+#         parameters.append(f"%{building}%")
+
+#     if q:
+#         conditions.append(
+#             "(title LIKE ? OR description LIKE ? OR location_details LIKE ?)"
+#         )
+#         search_term = f"%{q}%"
+#         parameters.extend([search_term, search_term, search_term])
+
+#     where_clause = (
+#         "WHERE " + " AND ".join(conditions)
+#         if conditions
+#         else ""
+#     )
+
+#     with get_connection() as connection:
+#         total = connection.execute(
+#             f"SELECT COUNT(*) FROM issues {where_clause}",
+#             parameters,
+#         ).fetchone()[0]
+
+#         rows = connection.execute(
+#             f"""
+#             SELECT * FROM issues
+#             {where_clause}
+#             ORDER BY
+#                 CASE priority_level
+#                     WHEN 'Critical' THEN 0
+#                     WHEN 'High' THEN 1
+#                     WHEN 'Medium' THEN 2
+#                     ELSE 3
+#                 END,
+#                 created_at DESC
+#             LIMIT ? OFFSET ?
+#             """,
+#             parameters + [limit, offset],
+#         ).fetchall()
+
+#     return {
+#         "total": total,
+#         "limit": limit,
+#         "offset": offset,
+#         # "issues": [row_to_dict(row) for row in rows],
+#         "issues": [
+#          calculate_current_issue_priority(row_to_dict(row))
+#          for row in rows
+#         ],
+#     }
+
+
 @app.get("/api/issues")
 def list_issues(
     status: str | None = None,
@@ -709,10 +935,6 @@ def list_issues(
     if status:
         conditions.append("status = ?")
         parameters.append(status)
-
-    if priority:
-        conditions.append("priority_level = ?")
-        parameters.append(priority)
 
     if category:
         conditions.append("category = ?")
@@ -736,35 +958,91 @@ def list_issues(
     )
 
     with get_connection() as connection:
-        total = connection.execute(
-            f"SELECT COUNT(*) FROM issues {where_clause}",
-            parameters,
-        ).fetchone()[0]
-
         rows = connection.execute(
             f"""
             SELECT * FROM issues
             {where_clause}
-            ORDER BY
-                CASE priority_level
-                    WHEN 'Critical' THEN 0
-                    WHEN 'High' THEN 1
-                    WHEN 'Medium' THEN 2
-                    ELSE 3
-                END,
-                created_at DESC
-            LIMIT ? OFFSET ?
             """,
-            parameters + [limit, offset],
+            parameters,
         ).fetchall()
+
+    # Recalculate the current priority of every matching issue.
+    calculated_issues = [
+        calculate_current_issue_priority(row_to_dict(row))
+        for row in rows
+    ]
+
+    # Apply priority filtering after recalculation.
+    if priority:
+        calculated_issues = [
+            issue for issue in calculated_issues
+            if issue["priority_level"] == priority
+        ]
+
+    # Sort by current priority and then latest reported date.
+    priority_order = {
+        "Critical": 0,
+        "High": 1,
+        "Medium": 2,
+        "Low": 3,
+    }
+
+    calculated_issues.sort(
+        key=lambda issue: str(issue.get("created_at") or ""),
+        reverse=True,
+    )
+
+    calculated_issues.sort(
+        key=lambda issue: (
+            priority_order.get(issue["priority_level"], 4),
+            -float(issue["priority_score"]),
+        )
+    )
+
+    # Calculate total after applying all filters.
+    total = len(calculated_issues)
+
+    # Apply pagination after filtering and sorting.
+    paginated_issues = calculated_issues[
+        offset:offset + limit
+    ]
 
     return {
         "total": total,
         "limit": limit,
         "offset": offset,
-        "issues": [row_to_dict(row) for row in rows],
+        "issues": paginated_issues,
     }
 
+
+# @app.get("/api/issues/{issue_id}")
+# def get_issue(issue_id: int):
+#     with get_connection() as connection:
+#         issue = get_issue_or_404(connection, issue_id)
+
+#         history = connection.execute(
+#             """
+#             SELECT * FROM issue_history
+#             WHERE issue_id = ?
+#             ORDER BY changed_at DESC, id DESC
+#             """,
+#             (issue_id,),
+#         ).fetchall()
+
+#         repairs = connection.execute(
+#             """
+#             SELECT * FROM repair_verifications
+#             WHERE issue_id = ?
+#             ORDER BY completed_at DESC, id DESC
+#             """,
+#             (issue_id,),
+#         ).fetchall()
+
+#     return {
+#         "issue": row_to_dict(issue),
+#         "history": [row_to_dict(row) for row in history],
+#         "repairs": [row_to_dict(row) for row in repairs],
+#     }
 
 @app.get("/api/issues/{issue_id}")
 def get_issue(issue_id: int):
@@ -790,10 +1068,13 @@ def get_issue(issue_id: int):
         ).fetchall()
 
     return {
-        "issue": row_to_dict(issue),
+        "issue": calculate_current_issue_priority(
+            row_to_dict(issue)
+        ),
         "history": [row_to_dict(row) for row in history],
         "repairs": [row_to_dict(row) for row in repairs],
     }
+
 
 
 @app.patch("/api/issues/{issue_id}/status")
@@ -1077,6 +1358,110 @@ def plastic_impact_simulation(inputs: PlasticSimulation):
 # MODULE 4: SUSTAINABILITY IMPACT DASHBOARD
 # ---------------------------------------------------------
 
+# @app.get("/api/dashboard/summary")
+# def dashboard_summary():
+#     with get_connection() as connection:
+#         total = connection.execute(
+#             "SELECT COUNT(*) FROM issues"
+#         ).fetchone()[0]
+
+#         open_count = connection.execute(
+#             """
+#             SELECT COUNT(*) FROM issues
+#             WHERE status != 'Resolved'
+#             """
+#         ).fetchone()[0]
+
+#         resolved = connection.execute(
+#             """
+#             SELECT COUNT(*) FROM issues
+#             WHERE status = 'Resolved'
+#             """
+#         ).fetchone()[0]
+
+#         high_priority = connection.execute(
+#             """
+#             SELECT COUNT(*) FROM issues
+#             WHERE priority_level IN ('Critical', 'High')
+#               AND status != 'Resolved'
+#             """
+#         ).fetchone()[0]
+         
+#         by_status_rows = connection.execute(
+#             """
+#             SELECT status, COUNT(*) AS count
+#             FROM issues
+#             GROUP BY status
+#             ORDER BY status
+#             """
+#         ).fetchall()
+
+#         by_priority_rows = connection.execute(
+#             """
+#             SELECT priority_level, COUNT(*) AS count
+#             FROM issues
+#             GROUP BY priority_level
+#             ORDER BY
+#                 CASE priority_level
+#                     WHEN 'Critical' THEN 0
+#                     WHEN 'High' THEN 1
+#                     WHEN 'Medium' THEN 2
+#                     ELSE 3
+#                 END
+#             """
+#         ).fetchall()
+
+#         by_category_rows = connection.execute(
+#             """
+#             SELECT category, COUNT(*) AS count
+#             FROM issues
+#             GROUP BY category
+#             ORDER BY count DESC, category
+#             """
+#         ).fetchall()
+
+#         daily_rows = connection.execute(
+#             """
+#             SELECT DATE(created_at) AS date, COUNT(*) AS count
+#             FROM issues
+#             WHERE created_at >= DATE('now', '-6 days')
+#             GROUP BY DATE(created_at)
+#             ORDER BY date
+#             """
+#         ).fetchall()
+
+#         repair_count = connection.execute(
+#             """
+#             SELECT COUNT(*) FROM repair_verifications
+#             WHERE confirmed = 1
+#             """
+#         ).fetchone()[0]
+
+#         ai_analyzed_count = connection.execute(
+#             """
+#             SELECT COUNT(*) FROM issues
+#             WHERE ai_analyzed = 1
+#             """
+#         ).fetchone()[0]
+
+#     return {
+#         "total_issues": total,
+#         "open_issues": open_count,
+#         "resolved_issues": resolved,
+#         "high_priority_open_issues": high_priority,
+#         "confirmed_repairs": repair_count,
+#         "ai_analyzed_issues": ai_analyzed_count,
+#         "by_status": [dict(row) for row in by_status_rows],
+#         "by_priority": [dict(row) for row in by_priority_rows],
+#         "by_category": [dict(row) for row in by_category_rows],
+#         "daily_reports": [dict(row) for row in daily_rows],
+#         "note": (
+#             "Environmental savings are estimates and should be "
+#             "calculated from verified repair data and stated assumptions."
+#         ),
+#     }
+
+
 @app.get("/api/dashboard/summary")
 def dashboard_summary():
     with get_connection() as connection:
@@ -1098,13 +1483,9 @@ def dashboard_summary():
             """
         ).fetchone()[0]
 
-        high_priority = connection.execute(
-            """
-            SELECT COUNT(*) FROM issues
-            WHERE priority_level IN ('Critical', 'High')
-              AND status != 'Resolved'
-            """
-        ).fetchone()[0]
+        all_issue_rows = connection.execute(
+            "SELECT * FROM issues"
+        ).fetchall()
 
         by_status_rows = connection.execute(
             """
@@ -1112,21 +1493,6 @@ def dashboard_summary():
             FROM issues
             GROUP BY status
             ORDER BY status
-            """
-        ).fetchall()
-
-        by_priority_rows = connection.execute(
-            """
-            SELECT priority_level, COUNT(*) AS count
-            FROM issues
-            GROUP BY priority_level
-            ORDER BY
-                CASE priority_level
-                    WHEN 'Critical' THEN 0
-                    WHEN 'High' THEN 1
-                    WHEN 'Medium' THEN 2
-                    ELSE 3
-                END
             """
         ).fetchall()
 
@@ -1163,6 +1529,38 @@ def dashboard_summary():
             """
         ).fetchone()[0]
 
+    calculated_issues = [
+        calculate_current_issue_priority(row_to_dict(row))
+        for row in all_issue_rows
+    ]
+
+    high_priority = sum(
+        1 for issue in calculated_issues
+        if issue["priority_level"] in ("Critical", "High")
+        and issue["status"] != "Resolved"
+    )
+
+    priority_counts = {}
+
+    for issue in calculated_issues:
+        level = issue["priority_level"]
+        priority_counts[level] = priority_counts.get(level, 0) + 1
+
+    priority_order = {
+        "Critical": 0,
+        "High": 1,
+        "Medium": 2,
+        "Low": 3,
+    }
+
+    by_priority = [
+        {"priority_level": level, "count": count}
+        for level, count in sorted(
+            priority_counts.items(),
+            key=lambda item: priority_order.get(item[0], 4)
+        )
+    ]
+
     return {
         "total_issues": total,
         "open_issues": open_count,
@@ -1171,7 +1569,7 @@ def dashboard_summary():
         "confirmed_repairs": repair_count,
         "ai_analyzed_issues": ai_analyzed_count,
         "by_status": [dict(row) for row in by_status_rows],
-        "by_priority": [dict(row) for row in by_priority_rows],
+        "by_priority": by_priority,
         "by_category": [dict(row) for row in by_category_rows],
         "daily_reports": [dict(row) for row in daily_rows],
         "note": (
@@ -1180,6 +1578,23 @@ def dashboard_summary():
         ),
     }
 
+
+
+# @app.get("/api/dashboard/recent-issues")
+# def recent_issues(
+#     limit: int = Query(default=5, ge=1, le=20),
+# ):
+#     with get_connection() as connection:
+#         rows = connection.execute(
+#             """
+#             SELECT * FROM issues
+#             ORDER BY created_at DESC, id DESC
+#             LIMIT ?
+#             """,
+#             (limit,),
+#         ).fetchall()
+
+#     return {"issues": [row_to_dict(row) for row in rows]}
 
 @app.get("/api/dashboard/recent-issues")
 def recent_issues(
@@ -1195,7 +1610,13 @@ def recent_issues(
             (limit,),
         ).fetchall()
 
-    return {"issues": [row_to_dict(row) for row in rows]}
+    return {
+        "issues": [
+            calculate_current_issue_priority(row_to_dict(row))
+            for row in rows
+        ]
+    }
+
 
 
 @app.patch("/api/issues/{issue_id}/assign")
