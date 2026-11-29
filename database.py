@@ -363,6 +363,15 @@ def init_db():
                     ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS simulation_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                simulation_type TEXT NOT NULL,
+                input_data TEXT NOT NULL,
+                result_data TEXT NOT NULL,
+                is_estimate INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+
             CREATE INDEX IF NOT EXISTS idx_issues_status
                 ON issues(status);
 
@@ -380,6 +389,8 @@ def init_db():
 
             CREATE INDEX IF NOT EXISTS idx_notifications_issue
                 ON notifications(issue_id);
+            CREATE INDEX IF NOT EXISTS idx_simulation_records_type
+                ON simulation_records(simulation_type);
         """)
 
         existing_columns = {
