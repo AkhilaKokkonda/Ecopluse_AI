@@ -1320,14 +1320,44 @@ def generate_location_qr(location_id: int):
 # ---------------------------------------------------------
 # MODULE 2: CAMPUS WHAT-IF IMPACT SIMULATOR
 # ---------------------------------------------------------
-
+def save_simulation_record(simulation_type, input_data, result_data):
+    with get_connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO simulation_records (
+                simulation_type,
+                input_data,
+                result_data,
+                is_estimate
+            )
+            VALUES (?, ?, ?, 1)
+            """,
+            (
+                simulation_type,
+                json.dumps(input_data),
+                json.dumps(result_data),
+            ),
+        )
+        
 @app.post("/api/simulate/water")
 def water_impact_simulation(inputs: WaterSimulation):
     try:
-        return simulate_water(
+        result = simulate_water(
             leakage_litres_per_hour=inputs.leakage_litres_per_hour,
             hours_avoided=inputs.hours_avoided,
         )
+
+        save_simulation_record(
+            "water",
+            {
+                "leakage_litres_per_hour": inputs.leakage_litres_per_hour,
+                "hours_avoided": inputs.hours_avoided,
+            },
+            result,
+        )
+
+        return result
+
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -1335,13 +1365,28 @@ def water_impact_simulation(inputs: WaterSimulation):
 @app.post("/api/simulate/electricity")
 def electricity_impact_simulation(inputs: ElectricitySimulation):
     try:
-        return simulate_electricity(
+        result = simulate_electricity(
             power_kw_per_device=inputs.power_kw_per_device,
             device_count=inputs.device_count,
             hours_avoided=inputs.hours_avoided,
             tariff_per_kwh=inputs.tariff_per_kwh,
             emission_factor=inputs.emission_factor,
         )
+
+        save_simulation_record(
+            "electricity",
+            {
+                "power_kw_per_device": inputs.power_kw_per_device,
+                "device_count": inputs.device_count,
+                "hours_avoided": inputs.hours_avoided,
+                "tariff_per_kwh": inputs.tariff_per_kwh,
+                "emission_factor": inputs.emission_factor,
+            },
+            result,
+        )
+
+        return result
+
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
